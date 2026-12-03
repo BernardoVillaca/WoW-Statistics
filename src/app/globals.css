@@ -1,0 +1,149 @@
+@import "tailwindcss";
+
+/*
+ * Innate Gaming design tokens: dark only, flat colours (no gradients), class colours carry the
+ * meaning. Semantic names: bg (page) -> surface (card) -> raised (control) -> line (borders).
+ */
+@theme {
+  --color-bg: #0a0c10;
+  --color-surface: #10131a;
+  --color-raised: #161a23;
+  --color-hover: #1b202b;
+  --color-line: #222835;
+  --color-line-strong: #303849;
+
+  --color-fg: #e9ecf2;
+  --color-fg-2: #b7bdc9;
+  --color-fg-3: #8a92a3;
+  --color-fg-4: #626a7b;
+
+  --color-accent: #5aa9ff;
+  --color-accent-strong: #3d8ff0;
+  --color-gold: #f2c25b;
+
+  --color-up: #4ade80;
+  --color-down: #f87171;
+  --color-alliance: #6aa6ff;
+  --color-horde: #ff6a6a;
+
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+/*
+ * Heights of the pinned bars, so anchored sections land below them: the site header (two rows
+ * below lg) and a character page's pinned header.
+ */
+:root {
+  --site-header: 102px;
+  --char-bar: 109px;
+}
+@media (width >= 40rem) {
+  :root {
+    --char-bar: 157px;
+  }
+}
+@media (width >= 64rem) {
+  :root {
+    --site-header: 57px;
+  }
+}
+
+.char-section {
+  scroll-margin-top: calc(var(--site-header) + var(--char-bar) + 0.75rem);
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    background: var(--color-bg);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--color-accent) 35%, transparent);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
+
+@utility container-page {
+  margin-inline: auto;
+  width: 100%;
+  max-width: 76rem;
+  padding-inline: 1rem;
+  @media (width >= 40rem) {
+    padding-inline: 1.5rem;
+  }
+}
+
+@utility card {
+  border: 1px solid var(--color-line);
+  background: var(--color-surface);
+  border-radius: 0.75rem;
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Horizontal scrollers (nav, tabs, wide tables) without a visible scrollbar track on desktop. */
+@utility scroll-x {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-strong) transparent;
+}
+
+/* Two-handle range: two native range inputs stacked on one track; only the thumbs take input. */
+.range-dual {
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  height: 16px;
+  width: 100%;
+  margin: 0;
+  transform: translateY(-50%);
+  background: transparent;
+  pointer-events: none;
+  appearance: none;
+  -webkit-appearance: none;
+}
+.range-dual::-webkit-slider-runnable-track {
+  height: 16px;
+  background: transparent;
+}
+.range-dual::-moz-range-track {
+  background: transparent;
+}
+.range-dual::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  pointer-events: auto;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  border: 2px solid var(--color-accent);
+  background: var(--color-fg);
+  cursor: grab;
+}
+.range-dual::-moz-range-thumb {
+  pointer-events: auto;
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  border: 2px solid var(--color-accent);
+  background: var(--color-fg);
+  cursor: grab;
+}
+.range-dual:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.range-dual:focus-visible::-moz-range-thumb {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}

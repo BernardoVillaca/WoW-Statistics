@@ -1,295 +1,149 @@
-'use client'
+import type { Metadata } from "next";
+import { SeasonSelect } from "@/components/controls";
+import { NoData } from "@/components/NoData";
+import { ScopeLine } from "@/components/ScopeLine";
+import { Card, CardHeader, EmptyState, FactionMark, GameIcon, PageHeader } from "@/components/ui";
+import { formatInt } from "@/lib/format";
+import { BRACKETS, BRACKET_LABEL, classColor, type Bracket, type Faction } from "@/lib/wow";
+import { getCutoffs, getMythicCutoffs, getMythicSeason, type CutoffRow } from "@/server/queries";
+import { resolveScope, type SearchParams } from "@/server/scope";
 
-import axios from 'axios';
-import Image from 'next/image';
-import React, { useEffect, useState } from 'react';
-import { FiBarChart2, FiLoader, FiX } from 'react-icons/fi';
-import { classColors } from '~/utils/helper/classIconsMap';
-import usImage from '~/assets/Regions/us.png';
-import euImage from '~/assets/Regions/eu.png';
-import { Line } from 'react-chartjs-2';
-import {
-  Chart as ChartJS,
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  Title,
-  Tooltip,
-  Legend,
-  TimeScale,
-} from 'chart.js';
-import type { ChartData } from 'chart.js';
-import 'chartjs-adapter-date-fns';
+export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Title cutoffs" };
 
-ChartJS.register(
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  Title,
-  Tooltip,
-  Legend,
-  TimeScale
-);
+function bracketTitle(bracket: string): string {
+  return (BRACKETS as readonly string[]).includes(bracket) ? BRACKET_LABEL[bracket as Bracket] : bracket;
+}
 
-type HistoryEntry = {
-  created_at: string;
-  us_cutoffs: Cutoffs;
-  eu_cutoffs: Cutoffs;
-};
-
-type Cutoffs = Record<string, { rating: number; count: number }>;
-
-type AllCutoffs = {
-  us_cutoffs: Cutoffs;
-  eu_cutoffs: Cutoffs;
-};
-
-const formatKey = (key: string): string => {
-  return key
-    .replace('_cutoff', '')
-    .split('_')
-    .map(word => word.charAt(0).toUpperCase() + word.slice(1))
-    .join(' ');
-};
-
-const sortCutoffs = (cutoffs: Cutoffs): [string, { rating: number; count: number }][] => {
-  const specialOrder = ['arena_3v3_cutoff', 'rbg_alliance_cutoff', 'rbg_horde_cutoff'];
-  const specialCutoffs = specialOrder
-    .map(key => [key, cutoffs[key]])
-    .filter(([key, value]) => value !== undefined) as [string, { rating: number; count: number }][];
-
-  const remainingCutoffs = Object.entries(cutoffs)
-    .filter(([key]) => !specialOrder.includes(key))
-    .sort(([, valueA], [, valueB]) => valueB.rating - valueA.rating);
-
-  return [...specialCutoffs, ...remainingCutoffs];
-};
-
-const RatingCutoffs = () => {
-  const [uscutoffs, setUsCutoffs] = useState<Cutoffs | null>(null);
-  const [eucutoffs, setEuCutoffs] = useState<Cutoffs | null>(null);
-
-  const [historyData, setHistoryData] = useState<{ created_at: string, us_cutoffs: Cutoffs, eu_cutoffs: Cutoffs }[]>([]);
-
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [selectedRegion, setSelectedRegion] = useState<string | null>(null);
-
-  const [chartData, setChartData] = useState<ChartData<'line'> | null>(null);
-
-  const [isOpen, setIsOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-
-  const getChartData = (key: string, region: string | null) => {
-    const filteredData = historyData.filter(entry => {
-      if (region === 'us') return entry.us_cutoffs?.[key];
-      if (region === 'eu') return entry.eu_cutoffs?.[key];
-      return false;
-    });
-
-    const labels = filteredData.map(entry => new Date(entry.created_at));
-    const values = filteredData.map(entry => {
-      const rating = region === 'us'
-        ? entry.us_cutoffs[key]?.rating
-        : entry.eu_cutoffs[key]?.rating;
-
-      return rating ?? 0;
-    });
-
-    return {
-      labels,
-      datasets: [
-        {
-          data: values,
-          fill: false,
-          backgroundColor: classColors[formatKey(key)] ?? 'blue',
-          borderColor: classColors[formatKey(key)] ?? 'blue',
-          borderWidth: 2,
-        },
-      ],
-    };
+export default async function CutoffsPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  const scope = await resolveScope(await searchParams);
+  if (!scope) return <NoData />;
+  const [cutoffs, mythic] = await Promise.all([getCutoffs(scope), scope.game === "retail" ? getMythicSeason(scope.region) : Promise.resolve(null)]);
+  // Mythic+ lines are for the current season only.
+  const mythicLines = mythic && scope.season === scope.currentSeason ? await getMythicCutoffs(scope.region, mythic.id) : [];
+  const order = (bracket: string) => {
+    const i = (BRACKETS as readonly string[]).indexOf(bracket);
+    return i === -1 ? 99 : i;
   };
-
-  const onClickHandler = async (key: string, region: string) => {
-    setSelectedKey(key);
-    setIsOpen(true);
-    setLoading(true);
-    setSelectedRegion(region);
-    setChartData(null);
-
-    if (historyData.length === 0) {
-      const response = await axios.get<{ history: HistoryEntry[] }>(`/api/getRatingCutoffs?history=true`);
-      setHistoryData(response.data.history);
-    }
-
-  };
-
-  const oncloseHandler = () => {
-    setIsOpen(false);
-    setSelectedKey(null);
-    setSelectedRegion(null);
-  }
-
-  useEffect(() => {
-    if (selectedKey && historyData.length > 0) {
-      const data = getChartData(selectedKey, selectedRegion);
-      console.log(data);
-      setChartData(data);
-      setLoading(false);
-    }
-  }, [selectedKey, historyData, selectedRegion]);
-
-  useEffect(() => {
-    const fetchData = async () => {
-      const response = await axios.get<{ cutoffs: AllCutoffs }>('/api/getRatingCutoffs');
-      setUsCutoffs(response.data.cutoffs.us_cutoffs);
-      setEuCutoffs(response.data.cutoffs.eu_cutoffs);
-    };
-    void fetchData();
-  }, []);
-
-  useEffect(() => {
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setIsOpen(false);
-        setSelectedKey(null);
-        setSelectedRegion(null);
-      }
-    };
-
-    if (isOpen) {
-      window.addEventListener('keydown', handleEscape);
-    } else {
-      window.removeEventListener('keydown', handleEscape);
-    }
-
-    return () => {
-      window.removeEventListener('keydown', handleEscape);
-    };
-  }, [isOpen]);
-
+  const groups = [...new Set(cutoffs.map((c) => c.bracket))].sort((a, b) => order(a) - order(b));
 
   return (
-    <main className='flex flex-col text-white w-full min-h-screen gap-4 py-2 relative'>
-      {isOpen && selectedKey && (
-        <div
-          className='fixed flex top-0 right-0 flex-col w-full h-full bg-black/40 items-center place-content-center'
-          onClick={() => oncloseHandler()}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div 
-            className='h-full w-full  flex items-center justify-center'
-            >
-              <div className='flex flex-col bg-secondary-light_black p-2 rounded-xl ' onClick={(e) => e.stopPropagation()}>
-                <div className='flex h-10 items-center justify-between px-2' >
-                  <div className='flex gap-4'>
-                    <span style={{ color: classColors[formatKey(selectedKey)] }}>{formatKey(selectedKey)}</span>
-                    {selectedRegion === 'us' ?
-                      <Image src={usImage} alt='usRegion' width={24} height={24} /> :
-                      <Image src={euImage} alt='euRegion' width={24} height={24} />
-                    }
-                  </div>
-                  <button
-                    className='text-2xl text-white select-none'
-                    onClick={() => oncloseHandler()}
-                  >
-                    <FiX />
-                  </button>
-                </div>
-                <div className='flex h-[400px] w-[800px] border-[1px] items-center place-content-center  border-secondary-gray rounded-xl  border-opacity-30 p-4'>
-                  {loading ? (
-                    <div className='flex items-center justify-center '>
-                      <FiLoader className="animate-spin" size={50} />
-                    </div>
-                  ) : (
-                    <>
-                      {chartData &&
-                        <Line data={chartData} options={{
-                          scales: {
-                            x: {
-                              type: 'time',
-                              time: {
-                                unit: 'day',
-                              },
-                            },
-                            y: {
-                              beginAtZero: false,
-                              ticks: {
-                                stepSize: 5,
-                                maxTicksLimit: 50,
-                              },
-
-                            },
-                          },
-                          plugins: {
-                            legend: {
-                              display: false,
-                            },
-                          }
-
-                        }} />}
-                    </>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+    <main className="container-page">
+      <PageHeader
+        eyebrow={<ScopeLine scope={scope} />}
+        title="Title cutoffs"
+        actions={<SeasonSelect seasons={scope.seasons} value={scope.season} current={scope.currentSeason} />}
+      />
+      {!groups.length && !mythicLines.length && (
+        <Card>
+          <EmptyState title="No cutoffs published yet">Blizzard publishes cutoffs a few weeks into each season.</EmptyState>
+        </Card>
       )}
-      <div className='flex px-24 gap-24'>
-        <div className='flex flex-col w-1/2 place-content-center items-center bg-secondary-light_black px-2 rounded-xl'>
-          <div className='p-4'>
-            <Image
-              className=''
-              src={usImage}
-              alt='usRegion'
-              width={48}
-              height={48}
-            />
-          </div>
-          {uscutoffs && sortCutoffs(uscutoffs).map(([key, value]) => (
-            <button
-              key={key}
-              className='flex justify-between w-full items-center border-y-[1px] border-gray-300 border-opacity-20 hover:bg-primary-dark outline-none'
-              onClick={() => onClickHandler(key, 'us')}
-            >
-              <span className='w-1/2' key={key} style={{ color: classColors[formatKey(key)] }}>{formatKey(key)}</span>
-              <span >{value.rating}</span>
-              <FiBarChart2 />
-            </button>
-          ))}
-        </div>
-        <div className='flex flex-col w-1/2 place-content-center items-center bg-secondary-light_black px-2 rounded-xl'>
-          <div className='p-4'>
-            <Image
-              className=''
-              src={euImage}
-              alt='euRegion'
-              width={48}
-              height={48}
-            />
-          </div>
-          {eucutoffs && sortCutoffs(eucutoffs).map(([key, value]) => (
-            <button
-              key={key}
-              className='flex justify-between w-full items-center border-y-[1px] border-gray-300 border-opacity-20 hover:bg-primary-dark outline-none'
-              onClick={() => onClickHandler(key, 'eu')}
-            >
-              <span
-                className='w-1/2'
-                key={key}
-                style={{ color: classColors[formatKey(key)] }}>{formatKey(key)}</span>
-              <span className=''>{value.rating}</span>
-              <FiBarChart2 />
-            </button>
-          ))}
-        </div>
+      <div className="flex flex-col gap-4">
+        {groups.map((bracket) => {
+          const rows = cutoffs.filter((c) => c.bracket === bracket);
+          return rows.some((c) => c.specId != null) ? (
+            <SpecCutoffs key={bracket} title={bracketTitle(bracket)} rows={rows} />
+          ) : (
+            <Card key={bracket}>
+              <CardHeader title={bracketTitle(bracket)} />
+              <ul className="divide-y divide-line/70">
+                {rows.map((row) => (
+                  <li key={`${row.title}-${row.faction}`} className="flex h-12 items-center justify-between gap-3 px-4 text-sm sm:px-5">
+                    <span className="min-w-0 truncate text-fg-2">{row.title}</span>
+                    <span className="flex shrink-0 items-center gap-4">
+                      <FactionMark faction={row.faction} />
+                      <span className="tabular w-12 text-right font-semibold">{formatInt(row.rating)}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          );
+        })}
+        {mythicLines.length > 0 && (
+          <Card>
+            <CardHeader title="Mythic+" />
+            <ul className="divide-y divide-line/70">
+              {mythicLines.map((line) => (
+                <li key={line.key} className="flex h-12 items-center justify-between gap-3 px-4 text-sm sm:px-5">
+                  <span className={line.key === "title" ? "min-w-0 truncate font-medium text-gold" : "min-w-0 truncate text-fg-2"}>{line.name}</span>
+                  <span className="flex shrink-0 items-center gap-4">
+                    <span className="tabular text-xs text-fg-4">{formatInt(line.players)} players</span>
+                    <span className="tabular w-12 text-right font-semibold">{formatInt(Math.round(line.rating))}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        )}
       </div>
     </main>
   );
-};
+}
 
-export default RatingCutoffs;
+/** One row per spec; a column per faction when the title differs by faction. */
+function SpecCutoffs({ title, rows }: { title: string; rows: CutoffRow[] }) {
+  const factions = [...new Set(rows.map((r) => r.faction))].sort() as (Faction | null)[];
+  const split = factions.some((f) => f != null);
+  const columns: (Faction | null)[] = split ? (["ALLIANCE", "HORDE"] as Faction[]) : [null];
+  const bySpec = new Map<number, { row: CutoffRow; ratings: Map<Faction | null, number> }>();
+  for (const row of rows) {
+    if (row.specId == null) continue;
+    const entry = bySpec.get(row.specId) ?? { row, ratings: new Map() };
+    entry.ratings.set(row.faction, row.rating);
+    bySpec.set(row.specId, entry);
+  }
+  const specs = [...bySpec.values()].sort((a, b) => Math.max(...b.ratings.values()) - Math.max(...a.ratings.values()));
+  const titles = [...new Set(rows.map((r) => r.title.split(":")[0]))].join(" / ");
+  const max = Math.max(...rows.map((r) => r.rating), 1);
+
+  return (
+    <Card>
+      <CardHeader title={title} description={titles} />
+      <div className="scroll-x">
+        <table className="w-full min-w-[20rem] text-sm">
+          <thead>
+            <tr className="border-b border-line text-left text-xs font-medium uppercase tracking-wider text-fg-4">
+              <th scope="col" className="py-2.5 pl-4 pr-3 font-medium sm:pl-5">
+                Spec
+              </th>
+              {columns.map((faction) => (
+                <th key={faction ?? "all"} scope="col" className="py-2.5 pr-4 text-right font-medium sm:pr-5">
+                  {faction ? <FactionMark faction={faction} /> : "Rating"}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {specs.map(({ row, ratings }) => (
+              <tr key={row.specId} className="h-11 border-b border-line/70 last:border-0">
+                <td className="py-1.5 pl-4 pr-3 sm:pl-5">
+                  <span className="flex items-center gap-2.5">
+                    <GameIcon src={row.specIcon} alt="" size={22} />
+                    <span className="truncate font-medium" style={{ color: classColor(row.classId) }}>
+                      {row.specName} {row.className}
+                    </span>
+                  </span>
+                </td>
+                {columns.map((faction) => {
+                  const rating = ratings.get(faction);
+                  return (
+                    <td key={faction ?? "all"} className="py-1.5 pr-4 sm:pr-5">
+                      <span className="flex items-center justify-end gap-3">
+                        <span className="hidden h-1.5 w-24 overflow-hidden rounded-full bg-raised sm:block">
+                          <span className="block h-full rounded-full bg-accent/70" style={{ width: `${((rating ?? 0) / max) * 100}%` }} />
+                        </span>
+                        <span className="tabular w-12 text-right font-semibold">{formatInt(rating ?? null)}</span>
+                      </span>
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  );
+}

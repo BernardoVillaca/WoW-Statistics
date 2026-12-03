@@ -1,0 +1,10 @@
+.git
+.next
+node_modules
+dist
+e2e/shots
+.env
+.env*.local
+*.log
+Dockerfile
+docker-compose*.yml

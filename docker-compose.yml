@@ -1,0 +1,87 @@
+# Innate Gaming: its own database, collector and web server, nothing shared with other apps.
+#
+#   cp .env.example .env   # fill in the Blizzard keys and a database password
+#   docker compose up -d --build
+#   open http://localhost:3100
+#
+# Memory limits keep it a good neighbour on a shared VPS.
+
+name: innate-gaming
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-database: &database
+  DATABASE_URL: postgres://innate:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/innate
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_DB: innate
+      POSTGRES_USER: innate
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    command: >
+      postgres -c shared_buffers=256MB -c work_mem=16MB -c maintenance_work_mem=128MB
+      -c effective_cache_size=768MB -c max_connections=40
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # Only reachable from this machine (for psql / backups), never from outside.
+    ports:
+      - "127.0.0.1:${DB_PORT:-5440}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U innate -d innate"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    # Docker's default 64 MB /dev/shm is too small for Postgres' parallel queries over the
+    # leaderboard tables ("could not resize shared memory segment").
+    shm_size: 256mb
+    mem_limit: 1g
+
+  collector:
+    build:
+      context: .
+      target: collector
+    image: innate-gaming-collector
+    restart: unless-stopped
+    logging: *logging
+    # The only service that talks to Blizzard.
+    environment:
+      <<: *database
+      BLIZZARD_CLIENT_ID: ${BLIZZARD_CLIENT_ID:?Set BLIZZARD_CLIENT_ID in .env}
+      BLIZZARD_CLIENT_SECRET: ${BLIZZARD_CLIENT_SECRET:?Set BLIZZARD_CLIENT_SECRET in .env}
+      BOARD_INTERVAL_MINUTES: ${BOARD_INTERVAL_MINUTES:-10}
+      PAST_SEASONS: ${PAST_SEASONS:-3}
+      API_MAX_PER_HOUR: ${API_MAX_PER_HOUR:-30000}
+      SNAPSHOT_PER_HOUR: ${SNAPSHOT_PER_HOUR:-4500}
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: 512m
+
+  web:
+    build:
+      context: .
+      target: web
+    image: innate-gaming-web
+    restart: unless-stopped
+    logging: *logging
+    # Reads the database only: no Blizzard keys, and it never calls Blizzard.
+    environment:
+      <<: *database
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3100}:3000"
+    depends_on:
+      # The collector applies the database migrations before it reports healthy.
+      collector:
+        condition: service_healthy
+    mem_limit: 512m
+
+volumes:
+  pgdata:
